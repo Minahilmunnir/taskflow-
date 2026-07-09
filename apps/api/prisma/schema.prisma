@@ -1,0 +1,293 @@
+// TaskFlow - Prisma Schema
+// MySQL version
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum TaskStatus {
+  BACKLOG
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+  CANCELLED
+}
+
+enum TaskPriority {
+  NONE
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_UPDATED
+  TASK_COMMENTED
+  TASK_DUE_SOON
+  PROJECT_INVITE
+  MENTION
+}
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique @db.VarChar(255)
+  username        String    @unique @db.VarChar(50)
+  displayName     String    @db.VarChar(100)
+  passwordHash    String?   @db.VarChar(255)
+  avatarUrl       String?   @db.VarChar(500)
+  bio             String?   @db.Text
+  isEmailVerified Boolean   @default(false)
+  isActive        Boolean   @default(true)
+  lastActiveAt    DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  // Relations
+  ownedWorkspaces   Workspace[]         @relation("WorkspaceOwner")
+  memberships       WorkspaceMember[]
+  assignedTasks     Task[]              @relation("TaskAssignee")
+  createdTasks      Task[]              @relation("TaskCreator")
+  comments          Comment[]
+  notifications     Notification[]      @relation("NotificationRecipient")
+  sentNotifications Notification[]      @relation("NotificationSender")
+  activityLogs      ActivityLog[]
+  refreshTokens     RefreshToken[]
+  oauthAccounts     OAuthAccount[]
+  projectMembers    ProjectMember[]
+
+  @@map("users")
+}
+
+model Workspace {
+  id          String   @id @default(cuid())
+  name        String   @db.VarChar(100)
+  slug        String   @unique @db.VarChar(60)
+  description String?  @db.Text
+  logoUrl     String?  @db.VarChar(500)
+  ownerId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner    User              @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members  WorkspaceMember[]
+  projects Project[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String   @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        Role     @default(MEMBER)
+  joinedAt    DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@map("workspace_members")
+}
+
+model Project {
+  id          String   @id @default(cuid())
+  name        String   @db.VarChar(100)
+  description String?  @db.Text
+  color       String   @default("#6366f1") @db.VarChar(7)
+  icon        String   @default("folder") @db.VarChar(50)
+  workspaceId String
+  isArchived  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+  labels    Label[]
+  members   ProjectMember[]
+
+  @@map("projects")
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  role      Role     @default(MEMBER)
+  joinedAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@map("project_members")
+}
+
+model Task {
+  id             String       @id @default(cuid())
+  title          String       @db.VarChar(500)
+  description    String?      @db.Text
+  status         TaskStatus   @default(TODO)
+  priority       TaskPriority @default(NONE)
+  position       Float        @default(0)
+  projectId      String
+  assigneeId     String?
+  creatorId      String
+  parentId       String?
+  dueDate        DateTime?
+  startDate      DateTime?
+  completedAt    DateTime?
+  estimatedHours Float?
+  isArchived     Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignee     User?          @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  creator      User           @relation("TaskCreator", fields: [creatorId], references: [id])
+  parent       Task?          @relation("SubTasks", fields: [parentId], references: [id])
+  subTasks     Task[]         @relation("SubTasks")
+  comments     Comment[]
+  labels       Label[]        @relation("TaskLabels")
+  activityLogs ActivityLog[]
+  attachments  Attachment[]
+
+  @@index([projectId, status])
+  @@index([assigneeId])
+  @@index([dueDate])
+  @@map("tasks")
+}
+
+model Label {
+  id        String   @id @default(cuid())
+  name      String   @db.VarChar(50)
+  color     String   @default("#6366f1") @db.VarChar(7)
+  projectId String
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks   Task[]  @relation("TaskLabels")
+
+  @@unique([projectId, name])
+  @@map("labels")
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  taskId    String
+  authorId  String
+  parentId  String?
+  isEdited  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  task    Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author  User      @relation(fields: [authorId], references: [id])
+  parent  Comment?  @relation("CommentReplies", fields: [parentId], references: [id])
+  replies Comment[] @relation("CommentReplies")
+
+  @@index([taskId])
+  @@map("comments")
+}
+
+model Attachment {
+  id           String   @id @default(cuid())
+  filename     String   @db.VarChar(255)
+  originalName String   @db.VarChar(255)
+  mimeType     String   @db.VarChar(100)
+  size         Int
+  url          String   @db.VarChar(1000)
+  taskId       String
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@map("attachments")
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  taskId    String
+  userId    String
+  action    String   @db.VarChar(100)
+  oldValue  String?  @db.VarChar(500)
+  newValue  String?  @db.VarChar(500)
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([taskId])
+  @@map("activity_logs")
+}
+
+model Notification {
+  id           String           @id @default(cuid())
+  type         NotificationType
+  recipientId  String
+  senderId     String?
+  title        String           @db.VarChar(255)
+  message      String           @db.Text
+  resourceId   String?          @db.VarChar(50)
+  resourceType String?          @db.VarChar(50)
+  isRead       Boolean          @default(false)
+  readAt       DateTime?
+  createdAt    DateTime         @default(now())
+
+  recipient User  @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  sender    User? @relation("NotificationSender", fields: [senderId], references: [id])
+
+  @@index([recipientId, isRead])
+  @@map("notifications")
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  token     String    @unique @db.VarChar(512)
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model OAuthAccount {
+  id                String    @id @default(cuid())
+  provider          String    @db.VarChar(50)
+  providerAccountId String    @db.VarChar(255)
+  userId            String
+  accessToken       String?   @db.Text
+  refreshToken      String?   @db.Text
+  expiresAt         DateTime?
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("oauth_accounts")
+}
